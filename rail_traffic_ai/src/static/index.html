@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rail Traffic AI — NDLS Dashboard</title>
+  <meta name="description" content="Real-time station throughput dashboard for New Delhi Railway Station" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            rail: {
+              blue: '#3b82f6', green: '#10b981', red: '#ef4444',
+              amber: '#f59e0b', purple: '#8b5cf6', cyan: '#06b6d4',
+            },
+            surface: { 900: '#0a0a0f', 800: '#12121a', 700: '#1a1a25' },
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; }
+    .glass { background: rgba(18, 18, 26, 0.8); backdrop-filter: blur(12px); }
+    .platform-box { transition: all 0.4s ease; }
+    .platform-box:hover { transform: translateY(-2px); }
+    .fade-in { animation: fadeIn 0.5s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .pulse-dot { animation: pulse-dot 2s ease-in-out infinite; }
+    @keyframes slideDown { from { opacity: 0; max-height: 0; } to { opacity: 1; max-height: 400px; } }
+    .slide-down { animation: slideDown 0.4s ease-out forwards; }
+    @keyframes glow { 0%, 100% { box-shadow: 0 0 8px rgba(139,92,246,0.2); } 50% { box-shadow: 0 0 20px rgba(139,92,246,0.5); } }
+    .ai-glow { animation: glow 2s ease-in-out infinite; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+    .changed-row { background: rgba(139, 92, 246, 0.08) !important; }
+  </style>
+</head>
+<body class="dark bg-surface-900 text-neutral-100 min-h-screen">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-40 glass border-b border-white/5">
+    <div class="max-w-[1400px] mx-auto px-6">
+      <div class="h-16 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="h-9 w-9 rounded-xl bg-gradient-to-br from-rail-blue to-rail-cyan flex items-center justify-center text-lg">🚂</div>
+          <div>
+            <div class="font-semibold tracking-wide text-sm">Rail Traffic AI</div>
+            <div class="text-[11px] text-neutral-500">New Delhi (NDLS) • Live</div>
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <div id="liveIndicator" class="flex items-center gap-2 text-xs text-neutral-400">
+            <span class="w-2 h-2 rounded-full bg-rail-green pulse-dot"></span>
+            <span id="lastUpdate">Connecting...</span>
+          </div>
+          <button id="btnOptimize" onclick="runOptimizer()" class="px-4 py-1.5 rounded-lg bg-gradient-to-r from-rail-purple to-indigo-500 text-white text-xs font-semibold hover:opacity-90 transition flex items-center gap-1.5 shadow-lg shadow-rail-purple/20">
+            <span>✨</span> Run AI Optimizer
+          </button>
+          <button id="btnRefresh" onclick="refreshAll()" class="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs hover:bg-white/10 transition">
+            ↻ Refresh
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-[1400px] mx-auto px-6 py-6 space-y-6">
+
+    <!-- Optimizer Results Banner (hidden by default) -->
+    <section id="optimizerBanner" class="hidden slide-down">
+      <div class="rounded-2xl border border-rail-purple/30 bg-gradient-to-r from-rail-purple/10 to-indigo-500/10 p-5">
+        <div class="flex items-center justify-between mb-4">
+          <div class="flex items-center gap-3">
+            <div class="h-10 w-10 rounded-xl bg-rail-purple/20 flex items-center justify-center text-xl">🧠</div>
+            <div>
+              <div class="font-bold text-white">AI Optimization Complete</div>
+              <div id="optimizerSummary" class="text-sm text-neutral-400"></div>
+            </div>
+          </div>
+          <button onclick="dismissOptimizer()" class="text-neutral-500 hover:text-white text-lg">✕</button>
+        </div>
+        <!-- Changes Table -->
+        <div id="changesTable" class="overflow-auto max-h-[200px] rounded-lg border border-white/5">
+          <table class="w-full text-sm">
+            <thead class="bg-white/5 text-neutral-400">
+              <tr>
+                <th class="px-4 py-2 text-left font-medium">Train</th>
+                <th class="px-4 py-2 text-left font-medium">Name</th>
+                <th class="px-4 py-2 text-center font-medium">IR Assigned</th>
+                <th class="px-4 py-2 text-center font-medium"></th>
+                <th class="px-4 py-2 text-center font-medium">AI Suggested</th>
+                <th class="px-4 py-2 text-left font-medium">Reason</th>
+              </tr>
+            </thead>
+            <tbody id="changesTableBody" class="divide-y divide-white/5"></tbody>
+          </table>
+        </div>
+        <div id="noChangesMsg" class="hidden text-center py-4 text-neutral-500 text-sm">
+          ✅ Current platform assignments are already optimal. No changes needed.
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-5 gap-4 fade-in">
+      <div class="rounded-2xl border border-white/5 glass p-5">
+        <div class="text-xs text-neutral-500 uppercase tracking-wider">Active Trains</div>
+        <div id="kpiTotal" class="mt-2 text-3xl font-bold text-white">--</div>
+      </div>
+      <div class="rounded-2xl border border-white/5 glass p-5">
+        <div class="text-xs text-neutral-500 uppercase tracking-wider">On-Time</div>
+        <div id="kpiOnTime" class="mt-2 text-3xl font-bold text-rail-green">--%</div>
+      </div>
+      <div class="rounded-2xl border border-white/5 glass p-5">
+        <div class="text-xs text-neutral-500 uppercase tracking-wider">Avg Delay</div>
+        <div id="kpiDelay" class="mt-2 text-3xl font-bold text-rail-amber">-- min</div>
+      </div>
+      <div class="rounded-2xl border border-white/5 glass p-5">
+        <div class="text-xs text-neutral-500 uppercase tracking-wider">Delayed</div>
+        <div id="kpiDelayed" class="mt-2 text-3xl font-bold text-rail-red">--</div>
+      </div>
+      <div class="rounded-2xl border border-white/5 glass p-5">
+        <div class="text-xs text-neutral-500 uppercase tracking-wider">Weather</div>
+        <div id="kpiWeather" class="mt-2 text-lg font-semibold">--</div>
+        <div id="kpiWeatherDetail" class="text-xs text-neutral-500 mt-1">--</div>
+      </div>
+    </section>
+
+    <!-- Charts -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="rounded-2xl border border-white/5 glass p-5">
+        <h2 class="text-sm font-semibold mb-4 text-neutral-300">Delay Trend</h2>
+        <canvas id="delayLineChart" height="140"></canvas>
+      </div>
+      <div class="rounded-2xl border border-white/5 glass p-5">
+        <h2 class="text-sm font-semibold mb-4 text-neutral-300">Delay Distribution</h2>
+        <canvas id="delayBarChart" height="140"></canvas>
+      </div>
+    </section>
+
+    <!-- Platform Occupancy: Side-by-Side -->
+    <section class="rounded-2xl border border-white/5 glass p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-sm font-semibold text-neutral-300">Platform Occupancy</h2>
+        <div class="flex items-center gap-4 text-[11px] text-neutral-500">
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-rail-green/30 border border-rail-green/50"></span> Free</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-rail-amber/30 border border-rail-amber/50"></span> Arriving</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-rail-red/30 border border-rail-red/50"></span> Occupied</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-rail-purple/30 border border-rail-purple/50"></span> AI Reassigned</span>
+        </div>
+      </div>
+      <div id="platformGrid" class="grid grid-cols-4 sm:grid-cols-8 gap-3"></div>
+    </section>
+
+    <!-- Train Table -->
+    <section class="rounded-2xl border border-white/5 glass overflow-hidden">
+      <div class="flex items-center justify-between p-5 border-b border-white/5">
+        <h2 class="text-sm font-semibold text-neutral-300">Live Train Board</h2>
+        <input id="searchBox" type="text" placeholder="Search train #..."
+          class="w-48 rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-rail-blue/50" />
+      </div>
+      <div class="overflow-auto max-h-[500px]">
+        <table class="w-full text-sm">
+          <thead class="bg-white/3 text-neutral-400 sticky top-0">
+            <tr>
+              <th class="px-4 py-3 text-left font-medium">Train</th>
+              <th class="px-4 py-3 text-left font-medium">Name</th>
+              <th class="px-4 py-3 text-left font-medium">Type</th>
+              <th class="px-4 py-3 text-left font-medium">Sched.</th>
+              <th class="px-4 py-3 text-left font-medium">ETA</th>
+              <th class="px-4 py-3 text-left font-medium">Delay</th>
+              <th class="px-4 py-3 text-center font-medium">IR Platform</th>
+              <th class="px-4 py-3 text-center font-medium">AI Platform</th>
+              <th class="px-4 py-3 text-left font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody id="trainTableBody" class="divide-y divide-white/5"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="text-center text-xs text-neutral-600 py-6">
+    Rail Traffic AI • Powered by RailRadar + Open-Meteo • MILP Optimizer (PuLP/CBC)
+  </footer>
+
+  <script>
+    // ── State ──
+    let optimizerRan = false;
+
+    // ── Charts Setup ──
+    const gridColor = 'rgba(255,255,255,0.04)';
+    const tickColor = '#555';
+
+    const delayLineChart = new Chart(document.getElementById('delayLineChart'), {
+      type: 'line',
+      data: { labels: [], datasets: [{
+        label: 'Avg Delay (min)', data: [],
+        borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.1)',
+        tension: 0.3, fill: true, pointRadius: 3, pointBackgroundColor: '#3b82f6',
+      }]},
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: tickColor, maxTicksLimit: 10 }, grid: { color: gridColor } },
+          y: { ticks: { color: tickColor }, grid: { color: gridColor }, beginAtZero: true },
+        }
+      }
+    });
+
+    const delayBarChart = new Chart(document.getElementById('delayBarChart'), {
+      type: 'bar',
+      data: { labels: ['0 min', '1-5', '6-15', '16-30', '30+'], datasets: [{
+        label: 'Trains', data: [0,0,0,0,0],
+        backgroundColor: ['#10b981','#10b981','#f59e0b','#ef4444','#dc2626'],
+        borderRadius: 6, barThickness: 32,
+      }]},
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: tickColor }, grid: { display: false } },
+          y: { ticks: { color: tickColor, precision: 0 }, grid: { color: gridColor }, beginAtZero: true },
+        }
+      }
+    });
+
+    // ── Helpers ──
+    function statusPill(train) {
+      if (train.is_cancelled) return `<span class="px-2 py-0.5 rounded text-[11px] bg-neutral-700 text-neutral-300">CANCELLED</span>`;
+      if (train.has_departed) return `<span class="px-2 py-0.5 rounded text-[11px] bg-rail-purple/20 text-rail-purple">DEPARTED</span>`;
+      if (train.has_arrived) return `<span class="px-2 py-0.5 rounded text-[11px] bg-rail-cyan/20 text-rail-cyan">AT PLATFORM</span>`;
+      if ((train.delay_arrival_min || 0) <= 5) return `<span class="px-2 py-0.5 rounded text-[11px] bg-rail-green/20 text-rail-green">ON TIME</span>`;
+      return `<span class="px-2 py-0.5 rounded text-[11px] bg-rail-red/20 text-rail-red">DELAYED</span>`;
+    }
+
+    function delayBadge(min) {
+      if (min <= 0) return `<span class="text-rail-green font-medium">0</span>`;
+      if (min <= 5) return `<span class="text-rail-green">+${min}</span>`;
+      if (min <= 15) return `<span class="text-rail-amber font-medium">+${min}</span>`;
+      if (min <= 60) return `<span class="text-rail-red font-bold">+${min}</span>`;
+      const h = Math.floor(min / 60);
+      const m = min % 60;
+      return `<span class="text-rail-red font-bold">+${h}h${m}m</span>`;
+    }
+
+    function platformCell(actual, optimized) {
+      const irPlat = actual ? `P${actual}` : '--';
+      const aiPlat = optimized ? `P${optimized}` : '--';
+
+      const irHtml = `<span class="font-mono text-neutral-300">${irPlat}</span>`;
+
+      if (!optimized || !actual) {
+        return { ir: irHtml, ai: `<span class="font-mono text-neutral-500">--</span>`, changed: false };
+      }
+
+      const changed = String(actual) !== String(optimized);
+      const aiHtml = changed
+        ? `<span class="font-mono font-bold text-rail-purple">${aiPlat}</span>`
+        : `<span class="font-mono text-neutral-500">${aiPlat}</span>`;
+
+      return { ir: irHtml, ai: aiHtml, changed };
+    }
+
+    // ── Render Trains ──
+    function renderTrains(trains) {
+      const tbody = document.getElementById('trainTableBody');
+      const search = (document.getElementById('searchBox').value || '').trim().toLowerCase();
+
+      const filtered = search
+        ? trains.filter(t => t.train_number.includes(search) || (t.train_name || '').toLowerCase().includes(search))
+        : trains;
+
+      tbody.innerHTML = filtered.map(t => {
+        const plat = platformCell(t.actual_platform, t.optimized_platform);
+        const rowClass = plat.changed ? 'changed-row' : '';
+        return `
+        <tr class="hover:bg-white/3 transition ${rowClass}">
+          <td class="px-4 py-2.5 font-mono text-rail-blue">${t.train_number}</td>
+          <td class="px-4 py-2.5">${t.train_name || '--'}</td>
+          <td class="px-4 py-2.5 text-neutral-500 text-xs">${t.train_type || '--'}</td>
+          <td class="px-4 py-2.5">${t.scheduled_arrival || t.scheduled_departure || '--'}</td>
+          <td class="px-4 py-2.5 font-medium">${t.expected_arrival || t.expected_departure || t.scheduled_arrival || '--'}</td>
+          <td class="px-4 py-2.5">${delayBadge(t.delay_arrival_min)}</td>
+          <td class="px-4 py-2.5 text-center">${plat.ir}</td>
+          <td class="px-4 py-2.5 text-center">${plat.ai}${plat.changed ? '<div class="text-[9px] text-rail-purple mt-0.5">changed</div>' : ''}</td>
+          <td class="px-4 py-2.5">${statusPill(t)}</td>
+        </tr>
+      `}).join('');
+
+      // Update delay distribution chart
+      const buckets = [0, 0, 0, 0, 0];
+      trains.forEach(t => {
+        const d = t.delay_arrival_min || 0;
+        if (d === 0) buckets[0]++;
+        else if (d <= 5) buckets[1]++;
+        else if (d <= 15) buckets[2]++;
+        else if (d <= 30) buckets[3]++;
+        else buckets[4]++;
+      });
+      delayBarChart.data.datasets[0].data = buckets;
+      delayBarChart.update();
+    }
+
+    // ── Render Platforms ──
+    function renderPlatforms(platforms) {
+      const grid = document.getElementById('platformGrid');
+      grid.innerHTML = platforms.map(p => {
+        let bg, border, label, sub, extra = '';
+
+        if (p.status === 'OCCUPIED') {
+          bg = 'bg-rail-red/10'; border = 'border-rail-red/40';
+          label = p.train?.train_number || '?'; sub = 'Occupied';
+        } else if (p.status === 'ARRIVING_SOON') {
+          bg = 'bg-rail-amber/10'; border = 'border-rail-amber/40';
+          label = p.train?.train_number || '?'; sub = 'Arriving';
+        } else {
+          bg = 'bg-rail-green/5'; border = 'border-rail-green/20';
+          label = '—'; sub = 'Free';
+        }
+
+        // Show AI reassignment
+        if (p.train && p.train.suggested && p.train.actual) {
+          if (String(p.train.actual) !== String(p.train.suggested)) {
+            border = 'border-rail-purple/60';
+            bg = 'bg-rail-purple/10';
+            extra = `<div class="mt-1 text-[9px] text-rail-purple font-bold bg-rail-purple/10 border border-rail-purple/30 rounded px-1 py-0.5">AI → P${p.train.suggested}</div>`;
+          }
+        }
+
+        const delayInfo = p.train?.delay ? `<div class="text-[9px] ${p.train.delay > 15 ? 'text-rail-red' : 'text-rail-amber'} mt-0.5">+${p.train.delay}m</div>` : '';
+
+        return `
+          <div class="platform-box rounded-xl border ${border} ${bg} p-3 text-center flex flex-col justify-center min-h-[100px]">
+            <div class="text-[10px] text-neutral-500 font-medium mb-1">P${p.platform}</div>
+            <div class="text-sm font-semibold">${label}</div>
+            <div class="text-[10px] text-neutral-500">${sub}</div>
+            ${delayInfo}
+            ${extra}
+          </div>
+        `;
+      }).join('');
+    }
+
+    // ── Update KPIs ──
+    function updateKPIs(stats, weather) {
+      document.getElementById('kpiTotal').textContent = stats.total_trains ?? '--';
+      document.getElementById('kpiOnTime').textContent = stats.on_time_percent != null ? stats.on_time_percent + '%' : '--%';
+      document.getElementById('kpiDelay').textContent = stats.avg_delay_min != null ? stats.avg_delay_min + ' min' : '-- min';
+      document.getElementById('kpiDelayed').textContent = stats.delayed_count ?? '--';
+
+      if (weather && weather.temperature_c != null) {
+        const wCode = weather.weather_code || 0;
+        const icon = wCode === 0 ? '☀️' : wCode < 50 ? '🌤' : wCode < 70 ? '🌧' : wCode < 80 ? '❄️' : '⛈';
+        document.getElementById('kpiWeather').textContent = `${icon} ${weather.temperature_c}°C`;
+        document.getElementById('kpiWeatherDetail').textContent =
+          `Wind: ${weather.wind_speed_kmh || 0} km/h • Rain: ${weather.precipitation_mm || 0} mm`;
+      }
+
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      delayLineChart.data.labels.push(now);
+      delayLineChart.data.datasets[0].data.push(stats.avg_delay_min || 0);
+      if (delayLineChart.data.labels.length > 20) {
+        delayLineChart.data.labels.shift();
+        delayLineChart.data.datasets[0].data.shift();
+      }
+      delayLineChart.update();
+      document.getElementById('lastUpdate').textContent = 'Updated ' + now;
+    }
+
+    // ── Fetching ──
+    async function fetchJSON(url) {
+      try {
+        const r = await fetch(url);
+        return r.ok ? await r.json() : null;
+      } catch { return null; }
+    }
+
+    async function refreshAll() {
+      const [trains, stats, weather, platforms] = await Promise.all([
+        fetchJSON('/api/trains/live'),
+        fetchJSON('/api/stats'),
+        fetchJSON('/api/weather/current'),
+        fetchJSON('/api/platforms'),
+      ]);
+      if (trains) renderTrains(trains);
+      if (stats) updateKPIs(stats, weather);
+      if (platforms) renderPlatforms(platforms);
+    }
+
+    // ── AI Optimizer ──
+    async function runOptimizer() {
+      const btn = document.getElementById('btnOptimize');
+      btn.innerHTML = '<span class="pulse-dot">⚙️</span> Solving MILP...';
+      btn.disabled = true;
+      btn.classList.add('opacity-60');
+
+      try {
+        const resp = await fetch('/api/optimizer/run', { method: 'POST' });
+        const result = await resp.json();
+
+        const banner = document.getElementById('optimizerBanner');
+        const summary = document.getElementById('optimizerSummary');
+        const tbody = document.getElementById('changesTableBody');
+        const noChanges = document.getElementById('noChangesMsg');
+        const changesTable = document.getElementById('changesTable');
+
+        if (result.trains_reassigned > 0) {
+          summary.textContent = `${result.trains_total} trains analyzed • ${result.trains_reassigned} reassigned • ${result.trains_unchanged} kept`;
+          tbody.innerHTML = result.changes.map(c => `
+            <tr class="hover:bg-white/5">
+              <td class="px-4 py-2 font-mono text-rail-blue">${c.train_number}</td>
+              <td class="px-4 py-2 text-neutral-300">${c.train_name}</td>
+              <td class="px-4 py-2 text-center">
+                <span class="inline-block px-2 py-0.5 rounded bg-rail-red/20 text-rail-red font-mono font-bold">P${c.from_platform}</span>
+              </td>
+              <td class="px-4 py-2 text-center text-rail-purple text-lg">→</td>
+              <td class="px-4 py-2 text-center">
+                <span class="inline-block px-2 py-0.5 rounded bg-rail-purple/20 text-rail-purple font-mono font-bold ai-glow">P${c.to_platform}</span>
+              </td>
+              <td class="px-4 py-2 text-neutral-500 text-xs">Conflict resolution / throughput</td>
+            </tr>
+          `).join('');
+          changesTable.classList.remove('hidden');
+          noChanges.classList.add('hidden');
+        } else {
+          summary.textContent = `${result.trains_total} trains analyzed — all assignments are already optimal`;
+          changesTable.classList.add('hidden');
+          noChanges.classList.remove('hidden');
+        }
+
+        banner.classList.remove('hidden');
+        optimizerRan = true;
+
+        // Refresh data to show the changes in the table & platform grid
+        await refreshAll();
+
+      } catch (err) {
+        alert('Optimizer error: ' + err.message);
+      } finally {
+        btn.innerHTML = '<span>✨</span> Run AI Optimizer';
+        btn.disabled = false;
+        btn.classList.remove('opacity-60');
+      }
+    }
+
+    function dismissOptimizer() {
+      document.getElementById('optimizerBanner').classList.add('hidden');
+    }
+
+    // ── WebSocket ──
+    function connectWS() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/ws/live`);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'update') updateKPIs(msg.stats || {}, msg.weather || {});
+        } catch {}
+      };
+      ws.onclose = () => setTimeout(connectWS, 5000);
+      ws.onerror = () => ws.close();
+    }
+
+    // ── Search ──
+    document.getElementById('searchBox').addEventListener('input', async () => {
+      const trains = await fetchJSON('/api/trains/live');
+      if (trains) renderTrains(trains);
+    });
+
+    // ── Init ──
+    refreshAll();
+    connectWS();
+    setInterval(refreshAll, 30000);
+  </script>
+</body>
+</html>

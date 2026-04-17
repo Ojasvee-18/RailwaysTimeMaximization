@@ -1,0 +1,60 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+*.manifest
+*.spec
+
+# ===== Virtual Environments =====
+.venv/
+venv/
+ENV/
+env/
+
+# ===== Environment Variables =====
+.env
+*.env
+
+# ===== IDE / Editor =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ===== Testing =====
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# ===== Debug / Temporary Files =====
+*.log
+collector_logs.txt
+debug_output.txt
+debug_api.py
+full_live_response.json
+sample_trains.json
+
+# ===== Internal Documentation (not for repo) =====
+architecture.md
+aws_deployment.md
+livedeployment.md
+
+# ===== OS Files =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Docker =====
+# docker-compose.override.yml
+
+# ===== Misc =====
+*.bak
+*.tmp
